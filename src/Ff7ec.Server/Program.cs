@@ -6,6 +6,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 var config = builder.Configuration.GetSection("Ff7ec");
 int listenPort = config.GetValue("ListenPort", 443);
+bool acknowledgeUnknownWrites = config.GetValue("AcknowledgeUnknownWrites", true);
 string capturesDir = Path.GetFullPath(config["CapturesDirectory"] ?? throw new InvalidOperationException("Ff7ec:CapturesDirectory not configured"), builder.Environment.ContentRootPath);
 string certDir = Path.GetFullPath(config["CertDirectory"] ?? throw new InvalidOperationException("Ff7ec:CertDirectory not configured"), builder.Environment.ContentRootPath);
 string gapsDir = Path.GetFullPath(config["GapsDirectory"] ?? throw new InvalidOperationException("Ff7ec:GapsDirectory not configured"), builder.Environment.ContentRootPath);
@@ -252,6 +253,43 @@ app.Run(async context =>
 
     var gapLogger = app.Services.GetRequiredService<GapLogger>();
     await gapLogger.LogAsync(request, bodyBytes);
+
+    // An uncaptured API write (for example, a "seen" flag set when opening a newly
+    // obtained item's details) would otherwise fail with 404, which leaves the client
+    // UI waiting. Acknowledge it with an empty secure success response instead.
+    if (acknowledgeUnknownWrites &&
+        HttpMethods.IsPost(request.Method) &&
+        requestPath.StartsWith("/api/pvt/", StringComparison.Ordinal) &&
+        bodyBytes.Length > 0 &&
+        request.Query["user_id"].ToString() is { Length: > 0 } genericUserId &&
+        store.TryGet(
+            host,
+            HttpMethods.Post,
+            $"/api/pvt/store/purchase/restart/steam?user_id={Uri.EscapeDataString(genericUserId)}",
+            out var genericTemplate))
+    {
+        context.Response.StatusCode = genericTemplate.StatusCode;
+        foreach (var header in genericTemplate.ResponseHeaders)
+        {
+            if (suppressedHeaders.Contains(header.Name)) continue;
+            context.Response.Headers[header.Name] = header.Value;
+        }
+
+        var genericBody = partyStateMerger.CreateGenericWriteResponse(
+            requestPath, genericUserId, bodyBytes, genericTemplate.Body, context.Response.Headers);
+        if (genericBody is not null)
+        {
+            context.Response.ContentLength = genericBody.Length;
+            app.Logger.LogInformation(
+                "GENERIC WRITE ACK {Host}{Path} -> {Status} ({Bytes} bytes)",
+                host, request.Path, genericTemplate.StatusCode, genericBody.Length);
+            await context.Response.Body.WriteAsync(genericBody);
+            return;
+        }
+
+        context.Response.Headers.Clear();
+    }
+
     context.Response.StatusCode = StatusCodes.Status404NotFound;
     await context.Response.WriteAsync("FF7EC offline server: no captured response for this request.\n");
 });

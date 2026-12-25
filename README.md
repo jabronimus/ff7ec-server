@@ -75,6 +75,16 @@ not update user tables here, so they are not added to the settings store. This l
 replayed story dungeons, battles, dialogue, and already-completed episodes continue
 without a captured write.
 
+### Uncaptured writes
+
+Any other `POST /api/pvt/*` request with no captured response is still logged to
+`gaps/`, but is then acknowledged with the same kind of minimal secure success
+response instead of HTTP 404. The response field is inferred from the request's
+single endpoint payload field and left empty; no state is stored. This keeps UI
+actions that only notify the server (for example, opening a newly obtained Highwind
+collection item) from stalling. Requests whose endpoint field can't be identified
+still return 404. Set `Ff7ec:AcknowledgeUnknownWrites` to `false` to disable this.
+
 ## Scope: "boot + roam"
 
 This targets booting into the game and browsing already-downloaded content (menus,

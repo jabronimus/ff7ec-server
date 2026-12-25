@@ -21,6 +21,8 @@ public sealed class PartyStateMerger
     private const int ApiCharacterStoryResultField = 543;
     private const int ApiRequestHomeBackgroundSettingField = 526;
     private const int ApiResponseStorePurchaseRestartField = 2001;
+    // Known endpoint payload fields start at 319; CommonRequest/CommonResponse use 101.
+    private const int MinEndpointField = 200;
     private const int UserPartyMemberTable = 17062056;
     private const int UserStoryDramaSelectionTable = 78231314;
     private const int UserHomeBackgroundSettingTable = 242346576;
@@ -130,6 +132,55 @@ public sealed class PartyStateMerger
             _logger.LogWarning(
                 ex,
                 "Could not create empty write response for {Endpoint}, user {UserId}.",
+                endpoint,
+                userId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Builds a minimal secure success response for an uncaptured API write. The
+    /// endpoint-specific response field is inferred from the request's single
+    /// endpoint payload field (request and response share the field number), and
+    /// the response payload is left empty. Returns null when the request cannot
+    /// be decoded or its endpoint field is ambiguous.
+    /// </summary>
+    public byte[]? CreateGenericWriteResponse(
+        string endpoint,
+        string userId,
+        byte[] requestBody,
+        byte[] responseTemplateBody,
+        IHeaderDictionary responseHeaders)
+    {
+        try
+        {
+            var request = ProtobufWire.Parse(Decompress(Decrypt(requestBody, ClientApiKey)));
+            var candidates = request
+                .Where(field => field.WireType == 2 && field.Number >= MinEndpointField)
+                .Select(field => field.Number)
+                .Distinct()
+                .ToList();
+            if (candidates.Count != 1)
+            {
+                _logger.LogWarning(
+                    "Generic write {Endpoint} has {Count} candidate endpoint fields; not acknowledged.",
+                    endpoint,
+                    candidates.Count);
+                return null;
+            }
+
+            return CreateResponse(
+                responseTemplateBody,
+                responseHeaders,
+                candidates[0],
+                responseValue: [],
+                updateTables: null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not create generic write response for {Endpoint}, user {UserId}.",
                 endpoint,
                 userId);
             return null;
