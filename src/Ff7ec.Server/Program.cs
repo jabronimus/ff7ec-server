@@ -264,17 +264,20 @@ app.Run(async context =>
     // An uncaptured API write (for example, a "seen" flag set when opening a newly
     // obtained item's details) would otherwise fail with 404, which leaves the client
     // UI waiting. Acknowledge it with an empty secure success response instead.
-    if (acknowledgeUnknownWrites &&
-        HttpMethods.IsPost(request.Method) &&
-        requestPath.StartsWith("/api/pvt/", StringComparison.Ordinal) &&
-        bodyBytes.Length > 0 &&
-        request.Query["user_id"].ToString() is { Length: > 0 } genericUserId &&
-        store.TryGet(
-            host,
-            HttpMethods.Post,
-            $"/api/pvt/store/purchase/restart/steam?user_id={Uri.EscapeDataString(genericUserId)}",
-            out var genericTemplate))
+    var genericTemplatePath = GenericWriteTemplatePath(
+        acknowledgeUnknownWrites, request.Method, requestPath, bodyBytes.Length, request.Query["user_id"].ToString());
+    CapturedResponse? genericTemplate = null;
+    if (genericTemplatePath is not null &&
+        !store.TryGet(host, HttpMethods.Post, genericTemplatePath, out genericTemplate))
     {
+        app.Logger.LogWarning(
+            "GENERIC WRITE SKIPPED {Host}{Path}: no captured template POST {Template}; recapture it to acknowledge uncaptured writes",
+            host, request.Path, genericTemplatePath.Split('?')[0]);
+        genericTemplate = null;
+    }
+    if (genericTemplate is not null)
+    {
+        var genericUserId = request.Query["user_id"].ToString();
         context.Response.StatusCode = genericTemplate.StatusCode;
         foreach (var header in genericTemplate.ResponseHeaders)
         {
@@ -302,3 +305,13 @@ app.Run(async context =>
 });
 
 app.Run();
+
+
+static string? GenericWriteTemplatePath(bool enabled, string method, string requestPath, int bodyLength, string userId) =>
+    enabled &&
+    HttpMethods.IsPost(method) &&
+    requestPath.StartsWith("/api/pvt/", StringComparison.Ordinal) &&
+    bodyLength > 0 &&
+    userId.Length > 0
+        ? $"/api/pvt/store/purchase/restart/steam?user_id={Uri.EscapeDataString(userId)}"
+        : null;
