@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using K4os.Compression.LZ4.Streams;
 
 namespace Ff7ec.Server;
 
@@ -28,8 +27,8 @@ public sealed class PartyStateMerger
     private const int UserHomeBackgroundSettingTable = 242346576;
     private const int UserPartyTable = 312005933;
 
-    private static readonly byte[] ClientApiKey = Convert.FromBase64String("Gs69+UiZDGBrjzj0uGq/m6mFs66bBUAP5ykHOROesZ4=");
-    private static readonly byte[] ServerApiKey = Convert.FromBase64String("CMMnsenXvr7izAFborJvCZHwFrG40sykNgUSqgJ99+A=");
+    private static readonly byte[] ClientApiKey = SecurePayload.ClientApiKey;
+    private static readonly byte[] ServerApiKey = SecurePayload.ServerApiKey;
 
     private readonly PartySettingsStore _store;
     private readonly StoryStateStore _storyStore;
@@ -585,50 +584,10 @@ public sealed class PartyStateMerger
         return Encrypt(compressed, ServerApiKey);
     }
 
-    private static byte[] Decrypt(byte[] payload, byte[] key)
-    {
-        if (payload.Length < 32) throw new InvalidDataException("Encrypted payload is too short.");
-        using var aes = Aes.Create();
-        aes.Key = key;
-        aes.IV = payload[..16];
-        using var input = new MemoryStream(payload, 16, payload.Length - 16);
-        using var crypto = new CryptoStream(input, aes.CreateDecryptor(), CryptoStreamMode.Read);
-        using var output = new MemoryStream();
-        crypto.CopyTo(output);
-        return output.ToArray();
-    }
-
-    private static byte[] Encrypt(byte[] payload, byte[] key)
-    {
-        using var aes = Aes.Create();
-        aes.Key = key;
-        aes.GenerateIV();
-        using var output = new MemoryStream();
-        output.Write(aes.IV);
-        using (var crypto = new CryptoStream(output, aes.CreateEncryptor(), CryptoStreamMode.Write, leaveOpen: true))
-        {
-            crypto.Write(payload);
-            crypto.FlushFinalBlock();
-        }
-        return output.ToArray();
-    }
-
-    private static byte[] Decompress(byte[] bytes)
-    {
-        using var input = new MemoryStream(bytes);
-        using var decoder = LZ4Stream.Decode(input);
-        using var output = new MemoryStream();
-        decoder.CopyTo(output);
-        return output.ToArray();
-    }
-
-    private static byte[] Compress(byte[] bytes)
-    {
-        using var output = new MemoryStream();
-        using (var encoder = LZ4Stream.Encode(output))
-            encoder.Write(bytes);
-        return output.ToArray();
-    }
+    private static byte[] Decrypt(byte[] payload, byte[] key) => SecurePayload.Decrypt(payload, key);
+    private static byte[] Encrypt(byte[] payload, byte[] key) => SecurePayload.Encrypt(payload, key);
+    private static byte[] Decompress(byte[] bytes) => SecurePayload.Decompress(bytes);
+    private static byte[] Compress(byte[] bytes) => SecurePayload.Compress(bytes);
 
     private static string ToUrlSafeBase64(byte[] bytes) =>
         Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_');

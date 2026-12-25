@@ -2,6 +2,13 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Http.Extensions;
 using Ff7ec.Server;
 
+// Offline tooling: `decode <file>` prints a captured or gap-logged body without starting the server.
+if (args.Length > 0 && args[0] == "decode")
+{
+    Environment.ExitCode = PayloadDecoder.Run(args[1..]);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 var config = builder.Configuration.GetSection("Ff7ec");

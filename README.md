@@ -301,6 +301,27 @@ Any request the server doesn't have a captured response for is logged to `gaps/`
 headers + body) and returns HTTP 404. Check that folder to see what's still missing,
 then capture more real traffic covering those calls before the real servers disappear.
 
+## Decoding a body
+
+To see what a request or response contains (for example, to map an endpoint before
+writing a handler for it), decode its `.body.bin` without starting the server:
+
+```powershell
+dotnet run --project src\Ff7ec.Server -- decode gaps\<name>.body.bin
+dotnet run --project src\Ff7ec.Server -- decode captures\<host>\<name>.meta.json
+```
+
+The decoder decrypts and decompresses the body and prints its protobuf fields as an
+indented tree: varints, strings, nested messages, packed varints, or hex for opaque
+bytes. Known fields (`CommonResponse`, its user tables) are labeled. The key is chosen
+from the sibling file: `.request.json` (gap) means a client request, `.meta.json`
+(capture) means a server response. Use `--key client|server` to override.
+
+The account user ID is read from the sibling file's `user_id` query parameter and
+printed as `<user_id>`; pass `--user-id N` when there is no sibling file. Other
+private values, such as session tokens in request strings, are **not** redacted:
+review the output before sharing it. Run with `--help` for all options.
+
 ## Current status (2026-09-11)
 
 The final Steam client (**version 4.0.0, build 24813881**) has been captured and validated
