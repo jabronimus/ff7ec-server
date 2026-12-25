@@ -46,7 +46,7 @@ internal static class PayloadDecoder
         [312005933] = "UserParty",
     };
 
-    private sealed record Options(int MaxDepth, int MaxBytes, string? UserId, bool Redact);
+    private sealed record Options(int MaxDepth, int MaxBytes, string? UserId, bool Redact, bool IsResponse);
 
     private sealed record Field(int Number, int WireType, ulong Scalar, byte[] Bytes);
 
@@ -144,7 +144,7 @@ internal static class PayloadDecoder
             return 1;
         }
 
-        var options = new Options(maxDepth, maxBytes, userId, redact && userId is not null);
+        var options = new Options(maxDepth, maxBytes, userId, redact && userId is not null, usedKey == "server");
         var output = new StringBuilder();
         if (metaLabel is not null) output.AppendLine($"# {Redact(metaLabel, options)}");
         output.AppendLine($"# {Path.GetFileName(bodyPath)}: {body.Length} B encrypted, {plain.Length} B protobuf, {usedKey} key");
@@ -164,7 +164,8 @@ internal static class PayloadDecoder
         var indent = new string(' ', depth * 2);
         foreach (var field in fields)
         {
-            var label = GetLabel(path, field.Number);
+            // Field labels describe server responses; client requests use different messages.
+            var label = options.IsResponse ? GetLabel(path, field.Number) : null;
             var name = label is null ? $"{field.Number}" : $"{field.Number} ({label})";
             switch (field.WireType)
             {
