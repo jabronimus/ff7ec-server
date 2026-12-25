@@ -273,12 +273,22 @@ app.Run(async context =>
                 if (suppressedHeaders.Contains(header.Name)) continue;
                 context.Response.Headers[header.Name] = header.Value;
             }
-            context.Response.ContentLength = ackTemplate.Body.Length;
+            // Prefer an envelope whose response field matches the request's endpoint
+            // field; fall back to the captured template bytes unchanged.
+            byte[]? ackBody = null;
+            var ackField = 0;
+            if (bodyBytes.Length > 0)
+                ackBody = partyStateMerger.CreateGenericWriteResponse(
+                    requestPath, ackUserId, bodyBytes, ackTemplate.Body, context.Response.Headers,
+                    out ackField);
+            var ackKind = ackBody is null ? "template" : $"field {ackField}";
+            ackBody ??= ackTemplate.Body;
+
+            context.Response.ContentLength = ackBody.Length;
             app.Logger.LogWarning(
-                "GENERIC ACK {Host}{Path} -> {Status} ({Bytes} bytes) using {Template}; state is not persisted",
-                host, pathAndQuery, ackTemplate.StatusCode, ackTemplate.Body.Length,
-                Path.GetFileName(ackTemplate.SourceFile));
-            await context.Response.Body.WriteAsync(ackTemplate.Body);
+                "GENERIC ACK {Host}{Path} -> {Status} ({Bytes} bytes, {Kind}); state is not persisted",
+                host, pathAndQuery, ackTemplate.StatusCode, ackBody.Length, ackKind);
+            await context.Response.Body.WriteAsync(ackBody);
             return;
         }
     }

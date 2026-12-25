@@ -137,6 +137,56 @@ public sealed class PartyStateMerger
     }
 
     /// <summary>
+    /// Creates a secure success response for an uncaptured endpoint. API requests carry
+    /// their endpoint payload in a top-level field whose number the matching response
+    /// reuses, so the request's endpoint field is echoed back as an empty response
+    /// message. Returns null when the request has no recognizable endpoint field.
+    /// </summary>
+    public byte[]? CreateGenericWriteResponse(
+        string endpoint,
+        string userId,
+        byte[] requestBody,
+        byte[] responseTemplateBody,
+        IHeaderDictionary responseHeaders,
+        out int responseField)
+    {
+        responseField = 0;
+        try
+        {
+            var request = ProtobufWire.Parse(Decompress(Decrypt(requestBody, ClientApiKey)));
+            var candidates = request
+                .Where(field => field.WireType == 2 &&
+                                field.Number > 101 &&
+                                field.Number != ApiResponseStorePurchaseRestartField)
+                .Select(field => field.Number)
+                .Distinct()
+                .ToList();
+            if (candidates.Count == 0)
+            {
+                _logger.LogWarning(
+                    "Generic write {Endpoint} has no endpoint field; top-level fields: {Fields}",
+                    endpoint, string.Join(", ", request.Select(field => $"{field.Number}/{field.WireType}")));
+                return null;
+            }
+
+            if (candidates.Count > 1)
+                _logger.LogWarning(
+                    "Generic write {Endpoint} has several endpoint field candidates ({Fields}); using {Field}.",
+                    endpoint, string.Join(", ", candidates), candidates.Max());
+
+            responseField = candidates.Max();
+            return CreateResponse(
+                responseTemplateBody, responseHeaders, responseField, responseValue: [], updateTables: null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not create generic write response for {Endpoint}, user {UserId}.",
+                endpoint, userId);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Applies persisted party, wallpaper, and story-choice overlays to replay responses
     /// that contain the corresponding user tables. Other responses remain unchanged.
     /// </summary>

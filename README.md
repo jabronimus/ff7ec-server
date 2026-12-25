@@ -289,9 +289,12 @@ refreshes coverage. Restart the server (or re-run `dotnet run`) to pick up new c
 
 Any request the server doesn't have a captured response for is logged to `gaps/` (full
 headers + body). Uncaptured `POST /api/pvt/*` requests that carry a `user_id` are then
-acknowledged with the captured `POST /api/pvt/store/purchase/restart/steam` response
-(logged as `GENERIC ACK`), so small client actions such as viewing newly obtained
-Highwind collection items are not blocked. Nothing is persisted for them. Set
+acknowledged (logged as `GENERIC ACK`), so small client actions such as viewing newly
+obtained Highwind collection items are not blocked. The request is decrypted and its
+endpoint field number (the highest top-level message field above 101) is echoed back as
+an empty response message inside the captured
+`POST /api/pvt/store/purchase/restart/steam` success envelope; if the request cannot be
+decoded, that captured response is returned unchanged. Nothing is persisted for them. Set
 `Ff7ec:GenericWriteAck` to `false` to restore strict 404s. Every other missing request
 returns HTTP 404. Check that folder to see what's still missing,
 then capture more real traffic covering those calls before the real servers disappear.
