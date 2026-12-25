@@ -19,6 +19,10 @@ assetOverrideStateFiles = assetOverrideStateFiles.Select(path => Path.GetFullPat
 string assetManifestHost = assetOverrideConfig["ManifestHost"] ?? throw new InvalidOperationException("Ff7ec:AssetOverride:ManifestHost not configured");
 string assetManifestPath = assetOverrideConfig["ManifestPath"] ?? throw new InvalidOperationException("Ff7ec:AssetOverride:ManifestPath not configured");
 string assetDataHost = assetOverrideConfig["AssetHost"] ?? throw new InvalidOperationException("Ff7ec:AssetOverride:AssetHost not configured");
+// Uncaptured POST /api/pvt/* requests (e.g. "mark as seen" flags on newly obtained
+// Highwind collection items) are acknowledged with a captured success envelope
+// instead of a 404 that makes the client abandon the action.
+bool genericWriteAck = config.GetValue("GenericWriteAck", true);
 string[] hostNames = config.GetSection("Hostnames").Get<string[]>()
     ?? throw new InvalidOperationException("Ff7ec:Hostnames not configured");
 
@@ -252,6 +256,33 @@ app.Run(async context =>
 
     var gapLogger = app.Services.GetRequiredService<GapLogger>();
     await gapLogger.LogAsync(request, bodyBytes);
+
+    if (genericWriteAck &&
+        HttpMethods.IsPost(request.Method) &&
+        requestPath.StartsWith("/api/pvt/", StringComparison.Ordinal))
+    {
+        var ackUserId = request.Query["user_id"].ToString();
+        var ackTemplatePath =
+            $"/api/pvt/store/purchase/restart/steam?user_id={Uri.EscapeDataString(ackUserId)}";
+        if (!string.IsNullOrWhiteSpace(ackUserId) &&
+            store.TryGet(host, HttpMethods.Post, ackTemplatePath, out var ackTemplate))
+        {
+            context.Response.StatusCode = ackTemplate.StatusCode;
+            foreach (var header in ackTemplate.ResponseHeaders)
+            {
+                if (suppressedHeaders.Contains(header.Name)) continue;
+                context.Response.Headers[header.Name] = header.Value;
+            }
+            context.Response.ContentLength = ackTemplate.Body.Length;
+            app.Logger.LogWarning(
+                "GENERIC ACK {Host}{Path} -> {Status} ({Bytes} bytes) using {Template}; state is not persisted",
+                host, pathAndQuery, ackTemplate.StatusCode, ackTemplate.Body.Length,
+                Path.GetFileName(ackTemplate.SourceFile));
+            await context.Response.Body.WriteAsync(ackTemplate.Body);
+            return;
+        }
+    }
+
     context.Response.StatusCode = StatusCodes.Status404NotFound;
     await context.Response.WriteAsync("FF7EC offline server: no captured response for this request.\n");
 });
