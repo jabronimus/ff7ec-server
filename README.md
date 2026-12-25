@@ -298,7 +298,9 @@ refreshes coverage. Restart the server (or re-run `dotnet run`) to pick up new c
 ## Filling gaps
 
 Any request the server doesn't have a captured response for is logged to `gaps/` (full
-headers + body) and returns HTTP 404. Check that folder to see what's still missing,
+headers + body). Uncaptured `POST /api/pvt/*` writes are then acknowledged as described in
+[Uncaptured writes](#uncaptured-writes); every other missing request returns HTTP 404.
+Check that folder to see what's still missing,
 then capture more real traffic covering those calls before the real servers disappear.
 
 ## Decoding a body
@@ -313,7 +315,7 @@ dotnet run --project src\Ff7ec.Server -- decode captures\<host>\<name>.meta.json
 
 The decoder decrypts and decompresses the body and prints its protobuf fields as an
 indented tree: varints, strings, nested messages, packed varints, or hex for opaque
-bytes. Known fields (`CommonResponse`, its user tables) are labeled. The key is chosen
+bytes. Known response fields (`CommonResponse`, its user tables) are labeled. The key is chosen
 from the sibling file: `.request.json` (gap) means a client request, `.meta.json`
 (capture) means a server response. Use `--key client|server` to override.
 
