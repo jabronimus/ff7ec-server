@@ -11,8 +11,9 @@ internal sealed record ProtoField(int Number, int WireType, byte[] Value)
             WriteVarint(stream, (ulong)Value.Length);
             stream.Write(Value);
         }
-        else if (WireType == 0)
+        else if (WireType is 0 or 1 or 5)
         {
+            // Varint, fixed64, and fixed32 values are stored as their raw encoded bytes.
             stream.Write(Value);
         }
         else
@@ -68,6 +69,16 @@ internal static class ProtobufWire
                         throw new InvalidDataException("Invalid protobuf length-delimited field.");
                     fields.Add(new ProtoField(number, wireType, bytes.Slice(offset, length).ToArray()));
                     offset += length;
+                    break;
+                }
+                case 1:
+                case 5:
+                {
+                    var size = wireType == 1 ? 8 : 4;
+                    if (offset + size > bytes.Length)
+                        throw new InvalidDataException("Truncated protobuf fixed-width field.");
+                    fields.Add(new ProtoField(number, wireType, bytes.Slice(offset, size).ToArray()));
+                    offset += size;
                     break;
                 }
                 default:

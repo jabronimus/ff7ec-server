@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-check:
+    # The asset override checks exercise the PowerShell 7 and Windows PowerShell launchers.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($project in 'src/Ff7ec.Server', 'tools/Ff7ec.AssetOverride',
+                               'tests/Ff7ec.AssetOverride.Checks', 'tests/Ff7ec.Server.Checks') {
+            dotnet build $project -c Release -warnaserror
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Server checks
+        run: dotnet run --project tests/Ff7ec.Server.Checks -c Release --no-build
+      - name: Asset override checks
+        run: dotnet run --project tests/Ff7ec.AssetOverride.Checks -c Release --no-build

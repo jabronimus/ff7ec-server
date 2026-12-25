@@ -85,6 +85,10 @@ actions that only notify the server (for example, opening a newly obtained Highw
 collection item) from stalling. Requests whose endpoint field can't be identified
 still return 404. Set `Ff7ec:AcknowledgeUnknownWrites` to `false` to disable this.
 
+The acknowledgement reuses the captured `POST /api/pvt/store/purchase/restart/steam`
+response as its envelope. If that capture is missing, the server logs
+`GENERIC WRITE SKIPPED` and returns 404; recapture that request to fix it.
+
 ## Scope: "boot + roam"
 
 This targets booting into the game and browsing already-downloaded content (menus,
@@ -261,6 +265,15 @@ Windows PowerShell 5.1) run without changing real game files, hosts, or certific
 ```powershell
 dotnet run --project .\tests\Ff7ec.AssetOverride.Checks
 ```
+
+Server checks cover the secure envelope, protobuf parsing, generic write
+acknowledgements, and settings overlays using synthetic payloads only:
+
+```powershell
+dotnet run --project .\tests\Ff7ec.Server.Checks
+```
+
+CI runs both check suites on every pull request.
 
 **Manual:**
 ```powershell

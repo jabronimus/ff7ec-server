@@ -8,5 +8,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Ff7ec.AssetOverride.Checks/Ff7ec.AssetOverride.Checks.csproj" />
+    <Project Path="tests/Ff7ec.Server.Checks/Ff7ec.Server.Checks.csproj" />
   </Folder>
 </Solution>
