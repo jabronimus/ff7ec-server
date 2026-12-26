@@ -64,7 +64,8 @@ try
     Check(BackgroundIds(OpenResponse(write!, headers)).SequenceEqual([42L]), "Write response lacks the new background.");
 
     // ...and overlaid on later replays, replacing the captured row for the same user.
-    await store.AppendAsync(Host, Background, Background + "?user_id=" + UserId, UserId, "hash", null, backgroundRequest, CancellationToken.None);
+    await store.AppendAsync(Host, Background, Background + "?user_id=" + UserId, UserId, "hash", null, backgroundRequest,
+        merger.GetSavedRowKeys, CancellationToken.None);
     var captured = Template(userTables: [ProtoField.LengthDelimited(242346576, ProtobufWire.Encode([
         ProtoField.Varint(1, ulong.Parse(UserId)), ProtoField.Varint(2, 7)]))]);
     var context = new DefaultHttpContext();
@@ -80,6 +81,23 @@ try
     headers = Headers();
     merged = merger.MergeReplayResponse(context.Request, captured, headers);
     Check(merged is not null && BackgroundIds(OpenResponse(merged, headers)).SequenceEqual([42L]), "Persisted setting lost on restart.");
+
+    // A later write of the same row replaces the earlier saved write instead of growing the store.
+    var newerRequest = Request(ProtoField.LengthDelimited(526, ProtobufWire.Encode([ProtoField.Varint(1, 42), ProtoField.Varint(3, 1)])));
+    await store.AppendAsync(Host, Background, Background + "?user_id=" + UserId, UserId, "hash2", null, newerRequest,
+        merger.GetSavedRowKeys, CancellationToken.None);
+    Check(store.GetRecords(Host, UserId).Count == 1, "Superseded settings write was kept.");
+
+    // Host lookups ignore case and port.
+    Check(HostNames.Normalize("API.Example.com:443") == "api.example.com", "Host was not normalized.");
+    var upperContext = new DefaultHttpContext();
+    upperContext.Request.Host = new HostString(Host.ToUpperInvariant() + ":443");
+    upperContext.Request.QueryString = context.Request.QueryString;
+    Check(merger.MergeReplayResponse(upperContext.Request, captured, Headers()) is not null, "Overlay missed a normalized host.");
+
+    // Bodies that are not secure protobuf responses are left alone.
+    Check(merger.MergeReplayResponse(context.Request, "{\"ok\":true}"u8.ToArray(), Headers()) is null,
+        "Plain response was modified.");
 
     // Responses without user tables are left alone.
     Check(merger.MergeReplayResponse(context.Request, Seal([ProtoField.LengthDelimited(5, [])]), Headers()) is null,

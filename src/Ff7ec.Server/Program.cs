@@ -111,7 +111,7 @@ var storyStateEndpoints = new HashSet<string>(StringComparer.Ordinal)
 app.Run(async context =>
 {
     var request = context.Request;
-    var host = request.Headers.Host.ToString();
+    var host = HostNames.Normalize(request.Headers.Host.ToString());
     var pathAndQuery = request.GetEncodedPathAndQuery();
 
     using var bodyStream = new MemoryStream();
@@ -155,6 +155,7 @@ app.Run(async context =>
                 contentHash,
                 request.ContentType,
                 bodyBytes,
+                partyStateMerger.GetSavedRowKeys,
                 context.RequestAborted);
         }
 
@@ -199,12 +200,15 @@ app.Run(async context =>
                 requestPath, userId, bodyBytes, responseTemplate.Body, context.Response.Headers);
         if (responseBody is null && isSettingsWrite)
         {
-            responseBody = responseTemplate.Body;
+            // Still answer with this endpoint's (empty) response field rather than the
+            // template's unrelated store-purchase payload.
+            responseBody = partyStateMerger.CreateGenericWriteResponse(
+                requestPath, userId, bodyBytes, responseTemplate.Body, context.Response.Headers);
             app.Logger.LogWarning(
-                "SETTINGS WRITE ACK could not include a client cache update; using {Template}",
-                Path.GetFileName(responseTemplate.SourceFile));
+                "SETTINGS WRITE ACK could not include a client cache update for {Path}; sending an empty acknowledgement",
+                requestPath);
         }
-        else if (responseBody is null)
+        if (responseBody is null)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             await context.Response.WriteAsync("Could not generate a secure write response.\n");

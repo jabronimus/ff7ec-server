@@ -187,6 +187,40 @@ public sealed class PartyStateMerger
     }
 
     /// <summary>
+    /// Returns the user-table rows a settings write would overlay (for example
+    /// "party:204"), or null if it cannot be read. A saved write whose rows are all
+    /// rewritten by a later write no longer affects any overlay and can be dropped.
+    /// </summary>
+    public IReadOnlySet<string>? GetSavedRowKeys(string endpoint, string userId, byte[] requestBody)
+    {
+        try
+        {
+            var state = new SavedState();
+            ReadRequest(state, endpoint, requestBody, userId, updatedDatetime: 0);
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            AddKeys(keys, "party", state.Parties, keyField: 2);
+            AddKeys(keys, "member", state.Members, keyField: 2);
+            AddKeys(keys, "background", state.HomeBackgroundSettings, keyField: 1);
+            return keys;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not read saved rows of a {Endpoint} write.", endpoint);
+            return null;
+        }
+
+        static void AddKeys(HashSet<string> keys, string table, List<byte[]> rows, int keyField)
+        {
+            foreach (var row in rows)
+            {
+                var key = GetInt64(ProtobufWire.Parse(row), keyField)
+                    ?? throw new InvalidDataException($"Saved {table} row has no key.");
+                keys.Add($"{table}:{key}");
+            }
+        }
+    }
+
+    /// <summary>
     /// Applies persisted party, wallpaper, and story-choice overlays to replay responses
     /// that contain the corresponding user tables. Other responses remain unchanged.
     /// </summary>
@@ -197,7 +231,7 @@ public sealed class PartyStateMerger
     {
         var userId = request.Query["user_id"].ToString();
         if (string.IsNullOrWhiteSpace(userId)) return null;
-        return MergeIntoResponse(request.Headers.Host.ToString(), userId, capturedBody, responseHeaders);
+        return MergeIntoResponse(HostNames.Normalize(request.Headers.Host.ToString()), userId, capturedBody, responseHeaders);
     }
 
     private byte[]? MergeIntoResponse(
@@ -212,9 +246,18 @@ public sealed class PartyStateMerger
             var storySelections = _storyStore.GetSelections(host, userId);
             if (records.Count == 0 && storySelections.Count == 0) return null;
 
-            var compressed = Decrypt(capturedBody, ServerApiKey);
-            var plain = Decompress(compressed);
-            var root = ProtobufWire.Parse(plain);
+            // Not every replayed response is a secure protobuf envelope (for example plain
+            // JSON or binary downloads). Those are left alone without a warning.
+            List<ProtoField> root;
+            try
+            {
+                root = ProtobufWire.Parse(Decompress(Decrypt(capturedBody, ServerApiKey)));
+            }
+            catch (Exception ex) when (ex is CryptographicException or InvalidDataException or NotSupportedException or IOException or OverflowException)
+            {
+                _logger.LogDebug(ex, "Replay body is not a secure protobuf response; no overlay applied.");
+                return null;
+            }
             if (root.Count == 0) return null;
 
             if (!TryFindMessage(root, 101, out var commonBytes)) return null;

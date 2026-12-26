@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Extensions;
 
@@ -11,6 +12,8 @@ public sealed class GapLogger
 {
     private readonly string _gapsRoot;
     private readonly ILogger<GapLogger> _logger;
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+    private readonly object _seenLock = new();
 
     public GapLogger(ILogger<GapLogger> logger, string gapsRoot)
     {
@@ -21,11 +24,30 @@ public sealed class GapLogger
 
     public async Task LogAsync(HttpRequest request, byte[] body)
     {
+        // A request the client repeats (polling, retries) adds nothing new: keep one
+        // gap file per distinct host, method, path+query and body per server run.
+        var key = string.Join('\n',
+            request.Headers.Host.ToString(),
+            request.Method,
+            request.GetEncodedPathAndQuery(),
+            Convert.ToHexString(SHA256.HashData(body)));
+        lock (_seenLock)
+        {
+            if (!_seen.Add(key))
+            {
+                _logger.LogDebug(
+                    "GAP repeated (already logged this run): {Method} {Host}{Path}",
+                    request.Method, request.Headers.Host, request.GetEncodedPathAndQuery());
+                return;
+            }
+        }
+
         var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmss'.'fffZ");
         var slug = string.Join("_", request.Path.Value!.Split('/', StringSplitOptions.RemoveEmptyEntries)).Trim('_');
         if (slug.Length == 0) slug = "root";
         if (slug.Length > 60) slug = slug[..60];
-        var baseName = $"{timestamp}_{request.Method}_{slug}";
+        // The random suffix keeps two distinct requests in the same millisecond apart.
+        var baseName = $"{timestamp}_{request.Method}_{slug}_{Guid.NewGuid().ToString("N")[..8]}";
 
         var record = new
         {
