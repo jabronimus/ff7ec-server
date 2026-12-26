@@ -39,6 +39,7 @@ public sealed class PartySettingsStore
         string contentHash,
         string? contentType,
         byte[] body,
+        Func<string, string, byte[], IReadOnlySet<string>?> savedRowKeys,
         CancellationToken cancellationToken)
     {
         var bodyBase64 = Convert.ToBase64String(body);
@@ -74,18 +75,36 @@ public sealed class PartySettingsStore
                 BodyBase64 = bodyBase64,
             };
 
+            // Drop earlier writes for this user whose rows the new write fully rewrites;
+            // the overlay keeps only the latest row per key, so they no longer matter.
+            // This keeps the store (rewritten on every save) from growing without bound.
+            var newKeys = savedRowKeys(endpoint, userId, body);
+            var kept = _document.Records.Where(existing =>
+            {
+                if (newKeys is null ||
+                    !string.Equals(existing.Host, host, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(existing.UserId, userId, StringComparison.Ordinal))
+                    return true;
+                byte[] existingBody;
+                try { existingBody = Convert.FromBase64String(existing.BodyBase64); }
+                catch (FormatException) { return true; }
+                var existingKeys = savedRowKeys(existing.Endpoint, userId, existingBody);
+                return existingKeys is null || existingKeys.Count == 0 || !existingKeys.IsSubsetOf(newKeys);
+            }).ToList();
+            var dropped = _document.Records.Count - kept.Count;
+
             var updatedDocument = new PartySettingsDocument
             {
                 FormatVersion = CurrentFormatVersion,
-                Records = [.. _document.Records, record],
+                Records = [.. kept, record],
             };
 
             await WriteAtomicallyAsync(updatedDocument, cancellationToken);
             _document = updatedDocument;
 
             _logger.LogInformation(
-                "SETTINGS WRITE persisted: {Host}{Endpoint} user {UserId} ({Bytes} bytes)",
-                host, endpoint, userId, body.Length);
+                "SETTINGS WRITE persisted: {Host}{Endpoint} user {UserId} ({Bytes} bytes, {Dropped} superseded writes removed)",
+                host, endpoint, userId, body.Length, dropped);
             return true;
         }
         finally

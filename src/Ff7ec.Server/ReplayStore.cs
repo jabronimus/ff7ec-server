@@ -41,7 +41,7 @@ public sealed class ReplayStore
     }
 
     public bool TryGet(string host, string method, string pathAndQuery, out CapturedResponse response) =>
-        _byKey.TryGetValue((host, method.ToUpperInvariant(), pathAndQuery), out response!);
+        _byKey.TryGetValue((HostNames.Normalize(host), method.ToUpperInvariant(), pathAndQuery), out response!);
 
     private static Dictionary<(string, string, string), CapturedResponse> Load(string capturesRoot, ILogger logger)
     {
@@ -78,7 +78,7 @@ public sealed class ReplayStore
                     SourceFile = metaPath,
                 };
 
-                result[(entry.Host, entry.Method, entry.PathAndQuery)] = entry;
+                result[(HostNames.Normalize(entry.Host), entry.Method, entry.PathAndQuery)] = entry;
             }
             catch (Exception ex)
             {
