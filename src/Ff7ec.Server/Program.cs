@@ -210,6 +210,8 @@ app.Run(async context =>
         }
         if (responseBody is null)
         {
+            // Do not send the template's content hash and other headers with an error body.
+            context.Response.Headers.Clear();
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             await context.Response.WriteAsync("Could not generate a secure write response.\n");
             return;
@@ -241,6 +243,10 @@ app.Run(async context =>
         if (HttpMethods.IsGet(request.Method) && assetOverrideStore.TryGetManifest(host, pathAndQuery, out var overrideManifest))
         {
             responseBody = overrideManifest;
+            // Cache validators describe the captured manifest, not the patched one.
+            context.Response.Headers.Remove("ETag");
+            context.Response.Headers.Remove("Content-MD5");
+            context.Response.Headers.Remove("Last-Modified");
             context.Response.ContentLength = responseBody.Length;
             app.Logger.LogInformation("ASSET OVERRIDE manifest applied to {Host}{Path}", host, pathAndQuery);
         }
@@ -259,6 +265,18 @@ app.Run(async context =>
         app.Logger.LogInformation("REPLAY {Method} {Host}{Path} -> {Status} ({Bytes} bytes) [{Source}]",
             request.Method, host, pathAndQuery, captured.StatusCode, responseBody.Length, Path.GetFileName(captured.SourceFile));
         await context.Response.Body.WriteAsync(responseBody);
+        return;
+    }
+
+    // An applied asset override does not need the original manifest to have been captured.
+    if (HttpMethods.IsGet(request.Method) && assetOverrideStore.TryGetManifest(host, pathAndQuery, out var uncapturedManifest))
+    {
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = "application/octet-stream";
+        context.Response.ContentLength = uncapturedManifest.Length;
+        app.Logger.LogInformation("ASSET OVERRIDE manifest served without a capture {Host}{Path} ({Bytes} bytes)",
+            host, pathAndQuery, uncapturedManifest.Length);
+        await context.Response.Body.WriteAsync(uncapturedManifest);
         return;
     }
 

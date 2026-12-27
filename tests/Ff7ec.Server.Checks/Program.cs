@@ -103,6 +103,30 @@ try
     Check(merger.MergeReplayResponse(context.Request, Seal([ProtoField.LengthDelimited(5, [])]), Headers()) is null,
         "Response without CommonResponse was modified.");
 
+    // A newer story choice for the same selection replaces the saved one.
+    var storyData = Path.Combine(root, "story");
+    var storyStore = new StoryStateStore(NullLogger<StoryStateStore>.Instance, storyData);
+    const string Drama = "/api/pvt/story/select/drama";
+    foreach (var (choice, hash) in new[] { (1UL, "s1"), (2UL, "s2") })
+        await storyStore.AppendAsync(Host, Drama, Drama, UserId, hash,
+            Request(ProtoField.LengthDelimited(352, ProtobufWire.Encode([ProtoField.Varint(1, 77), ProtoField.Varint(2, choice)]))),
+            CancellationToken.None);
+    var storySaved = storyStore.GetSelections(Host.ToUpperInvariant() + ":443", UserId);
+    Check(storySaved.Count == 1 && storySaved[0].SelectionIndex == 2, "Latest story choice was not returned.");
+    Check(System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(storyData, "story-state.json")))
+        .RootElement.GetProperty("records").GetArrayLength() == 1, "Superseded story choice was kept.");
+
+    // Certificates: reused while valid, replaced when the root changes or a host is only a substring.
+    var certs = Path.Combine(root, "certs");
+    var (leaf1, _) = CertManager.EnsureCertificates(certs, ["api.example.com"]);
+    var (leaf2, _) = CertManager.EnsureCertificates(certs, ["api.example.com"]);
+    Check(leaf1.Thumbprint == leaf2.Thumbprint, "Valid leaf was not reused.");
+    var (leaf3, _) = CertManager.EnsureCertificates(certs, ["example.com"]);
+    Check(leaf3.Thumbprint != leaf2.Thumbprint, "Leaf naming only a longer host was reused.");
+    File.Delete(Path.Combine(certs, "ff7ec-offline-ca.pfx"));
+    var (leaf4, newRoot) = CertManager.EnsureCertificates(certs, ["example.com"]);
+    Check(leaf4.Thumbprint != leaf3.Thumbprint && leaf4.Issuer == newRoot.Subject, "Leaf from a replaced root was reused.");
+
     Console.WriteLine($"All {checks} server checks passed.");
 }
 finally

@@ -47,7 +47,7 @@ public sealed class StoryStateStore
         try
         {
             var latest = _document.Records.LastOrDefault(record =>
-                string.Equals(record.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                HostNames.Normalize(record.Host) == HostNames.Normalize(host) &&
                 string.Equals(record.Endpoint, endpoint, StringComparison.Ordinal) &&
                 string.Equals(record.UserId, userId, StringComparison.Ordinal));
 
@@ -78,10 +78,21 @@ public sealed class StoryStateStore
                 StoryModeType = metadata.StoryModeType,
             };
 
+            // A newer choice for the same selection (or result for the same episode)
+            // replaces the older record, so the store does not grow without bound.
+            var key = RecordKey(record);
+            var kept = key is null
+                ? _document.Records
+                : _document.Records.Where(existing =>
+                    existing.Endpoint != endpoint ||
+                    !string.Equals(existing.UserId, userId, StringComparison.Ordinal) ||
+                    HostNames.Normalize(existing.Host) != HostNames.Normalize(host) ||
+                    RecordKey(existing) != key).ToList();
+
             var updatedDocument = new StoryStateDocument
             {
                 FormatVersion = CurrentFormatVersion,
-                Records = [.. _document.Records, record],
+                Records = [.. kept, record],
             };
 
             await WriteAtomicallyAsync(updatedDocument, cancellationToken);
@@ -106,7 +117,7 @@ public sealed class StoryStateStore
     public IReadOnlyList<StoryStateRecord> GetSelections(string host, string userId) =>
         _document.Records
             .Where(record =>
-                string.Equals(record.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                HostNames.Normalize(record.Host) == HostNames.Normalize(host) &&
                 string.Equals(record.UserId, userId, StringComparison.Ordinal) &&
                 record.Endpoint == "/api/pvt/story/select/drama" &&
                 record.SelectionId is not null &&
@@ -114,6 +125,13 @@ public sealed class StoryStateStore
             .GroupBy(record => record.SelectionId!.Value)
             .Select(group => group.Last())
             .ToArray();
+
+    private static string? RecordKey(StoryStateRecord record) => record.Endpoint switch
+    {
+        "/api/pvt/story/select/drama" when record.SelectionId is not null => $"selection:{record.SelectionId}",
+        "/api/pvt/story/result" when record.EpisodeId is not null => $"episode:{record.EpisodeId}:{record.StoryModeType}",
+        _ => null,
+    };
 
     private StoryStateMetadata TryParseMetadata(string endpoint, byte[] body)
     {
