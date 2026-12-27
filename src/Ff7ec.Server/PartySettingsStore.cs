@@ -48,7 +48,7 @@ public sealed class PartySettingsStore
         try
         {
             var latest = _document.Records.LastOrDefault(record =>
-                string.Equals(record.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                HostNames.Normalize(record.Host) == HostNames.Normalize(host) &&
                 string.Equals(record.Endpoint, endpoint, StringComparison.Ordinal) &&
                 string.Equals(record.UserId, userId, StringComparison.Ordinal));
 
@@ -82,7 +82,7 @@ public sealed class PartySettingsStore
             var kept = _document.Records.Where(existing =>
             {
                 if (newKeys is null ||
-                    !string.Equals(existing.Host, host, StringComparison.OrdinalIgnoreCase) ||
+                    HostNames.Normalize(existing.Host) != HostNames.Normalize(host) ||
                     !string.Equals(existing.UserId, userId, StringComparison.Ordinal))
                     return true;
                 byte[] existingBody;
@@ -179,7 +179,7 @@ public sealed class PartySettingsStore
     public IReadOnlyList<PartySettingsRecord> GetRecords(string host, string userId) =>
         _document.Records
             .Where(record =>
-                string.Equals(record.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                HostNames.Normalize(record.Host) == HostNames.Normalize(host) &&
                 string.Equals(record.UserId, userId, StringComparison.Ordinal))
             .ToArray();
 

@@ -30,7 +30,7 @@ public static class CertManager
             ? LoadPfx(rootPfxPath)
             : CreateRoot(rootPfxPath, rootCerPath);
 
-        X509Certificate2 leaf = File.Exists(leafPfxPath) && LeafCoversAllHosts(leafPfxPath, hostNames)
+        X509Certificate2 leaf = File.Exists(leafPfxPath) && LeafIsUsable(leafPfxPath, root, hostNames)
             ? LoadPfx(leafPfxPath)
             : CreateLeaf(root, leafPfxPath, hostNames);
 
@@ -38,13 +38,23 @@ public static class CertManager
         return (leaf, rootPublicOnly);
     }
 
-    private static bool LeafCoversAllHosts(string leafPfxPath, IReadOnlyList<string> hostNames)
+    /// <summary>
+    /// A saved leaf is reused only if it names every host exactly, is not close to
+    /// expiry, and chains to the current root (a recreated root needs a new leaf).
+    /// </summary>
+    internal static bool LeafIsUsable(string leafPfxPath, X509Certificate2 root, IReadOnlyList<string> hostNames)
     {
         using var cert = LoadPfx(leafPfxPath);
-        var sanExtension = cert.Extensions["2.5.29.17"]; // Subject Alternative Name
-        if (sanExtension is null) return false;
-        var sanText = sanExtension.Format(false);
-        return hostNames.All(h => sanText.Contains(h, StringComparison.OrdinalIgnoreCase));
+        if (cert.Extensions["2.5.29.17"] is not X509SubjectAlternativeNameExtension san) return false;
+        var dnsNames = san.EnumerateDnsNames().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!hostNames.All(dnsNames.Contains)) return false;
+        if (cert.NotAfter.ToUniversalTime() < DateTime.UtcNow.AddDays(30)) return false;
+
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(root);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        return chain.Build(cert);
     }
 
     private static X509Certificate2 LoadPfx(string path) =>
