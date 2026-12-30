@@ -145,6 +145,22 @@ app.Run(async context =>
             return;
         }
 
+        // Check for the success template before saving: a write the client is told
+        // failed must not be saved. The template's headers and CommonResponse become a
+        // secure success envelope with this endpoint's response and user update.
+        var responseTemplatePath =
+            $"/api/pvt/store/purchase/restart/steam?user_id={Uri.EscapeDataString(userId)}";
+        if (!store.TryGet(host, HttpMethods.Post, responseTemplatePath, out var responseTemplate))
+        {
+            app.Logger.LogError(
+                "WRITE response template is missing: {Method} {Host}{Path}",
+                HttpMethods.Post, host, responseTemplatePath);
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsync(
+                "No encrypted success-response template is available.\n");
+            return;
+        }
+
         if (isSettingsWrite)
         {
             await partySettingsStore.AppendAsync(
@@ -169,21 +185,6 @@ app.Run(async context =>
                 contentHash,
                 bodyBytes,
                 context.RequestAborted);
-        }
-
-        // Reuse the captured response headers and CommonResponse as a secure success
-        // envelope, replacing its endpoint-specific response and optional user update.
-        var responseTemplatePath =
-            $"/api/pvt/store/purchase/restart/steam?user_id={Uri.EscapeDataString(userId)}";
-        if (!store.TryGet(host, HttpMethods.Post, responseTemplatePath, out var responseTemplate))
-        {
-            app.Logger.LogError(
-                "WRITE response template is missing: {Method} {Host}{Path}",
-                HttpMethods.Post, host, responseTemplatePath);
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            await context.Response.WriteAsync(
-                "No encrypted success-response template is available.\n");
-            return;
         }
 
         context.Response.StatusCode = responseTemplate.StatusCode;
