@@ -118,17 +118,7 @@ public sealed class LocalAssetOverrideStore
         body = [];
         if (!host.Equals(_assetHost, StringComparison.OrdinalIgnoreCase)) return false;
 
-        OverrideState[] states;
-        try { states = ReadStates().ToArray(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                                   InvalidDataException or JsonException)
-        {
-            // Already logged by ReadStates. Every other asset on this host can still be
-            // replayed from captures; only the override (and its manifest) is unavailable.
-            return false;
-        }
-
-        foreach (OverrideState state in states)
+        foreach (OverrideState state in ReadStates().ToArray())
         {
             if (state.Applied && pathAndQuery.Equals('/' + state.ObjectName, StringComparison.Ordinal))
             {
