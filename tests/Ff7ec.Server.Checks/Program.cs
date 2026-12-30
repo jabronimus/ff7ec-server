@@ -127,6 +127,15 @@ try
     var (leaf4, newRoot) = CertManager.EnsureCertificates(certs, ["example.com"]);
     Check(leaf4.Thumbprint != leaf3.Thumbprint && leaf4.Issuer == newRoot.Subject, "Leaf from a replaced root was reused.");
 
+    // A broken override state does not stop other assets on the host from replaying.
+    var overrideStates = Path.Combine(root, "asset-overrides");
+    Directory.CreateDirectory(Path.Combine(overrideStates, "broken"));
+    File.WriteAllText(Path.Combine(overrideStates, "broken", "state.json"), "{ not json");
+    var assetStore = new LocalAssetOverrideStore(NullLogger<LocalAssetOverrideStore>.Instance,
+        overrideStates, "manifest.test", "/manifest", "assets.test");
+    Check(!assetStore.TryGetAsset("assets.test", "/other-asset", out _), "Broken override state served an asset.");
+    Throws(() => assetStore.TryGetManifest("manifest.test", "/manifest", out _), "Broken override state hid a manifest error.");
+
     Console.WriteLine($"All {checks} server checks passed.");
 }
 finally

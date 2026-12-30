@@ -93,7 +93,7 @@ class CaptureStoreExporter:
         if resp is None or "UnityPlayer" not in req.headers.get("User-Agent", ""):
             return
 
-        host = req.headers.get("Host", req.host)
+        host = req.host_header or req.host  # Host (HTTP/1) or :authority (HTTP/2)
         method = req.method.upper()
         path_and_query = req.path
         host_dir = self.out_root / host
@@ -101,6 +101,13 @@ class CaptureStoreExporter:
         slug = re.sub(r"[^A-Za-z0-9]+", "_", path_and_query.split("?", 1)[0]).strip("_")[:60] or "root"
         key_hash = hashlib.sha256(f"{method} {path_and_query}".encode()).hexdigest()[:8]
         base_name = f"{method}_{slug}_{key_hash}"
+        # Same rule as export_capture_store.should_store: never stage a 304, and never
+        # let an error replace a response already staged for the same request.
+        if resp.status_code == 304 or (
+            not 200 <= resp.status_code < 300 and (host_dir / f"{base_name}.meta.json").exists()
+        ):
+            ctx.log.info(f"[ff7ec] kept earlier response for {method} {host}{path_and_query} ({resp.status_code})")
+            return
         meta = {
             "host": host,
             "method": method,

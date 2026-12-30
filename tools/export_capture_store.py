@@ -35,6 +35,18 @@ def slugify(path: str) -> str:
     return slug[:60] if slug else "root"
 
 
+def request_host(req) -> str:
+    return req.host_header or req.host
+
+
+def should_store(status_code: int, existing_meta: Path) -> bool:
+    """A 304 has no body to replay. Any other non-2xx response must not replace an
+    existing capture: an error during a recapture would otherwise be replayed forever."""
+    if status_code == 304:
+        return False
+    return 200 <= status_code < 300 or not existing_meta.exists()
+
+
 def export_flow(flow, out_root: Path, stats: dict) -> None:
     req = flow.request
     resp = flow.response
@@ -47,8 +59,9 @@ def export_flow(flow, out_root: Path, stats: dict) -> None:
 
     # req.host reflects the rewritten upstream IP (our mitmproxy addon redirects
     # server_connect to the real CloudFront IP); the original hostname the game
-    # actually asked for is in the Host header, preserved via keep_host_header=true.
-    host = req.headers.get("Host", req.host)
+    # actually asked for is in the Host header (HTTP/1) or :authority (HTTP/2),
+    # preserved via keep_host_header=true.
+    host = request_host(req)
     method = req.method.upper()
     path_and_query = req.path  # includes query string, e.g. /api/check?user_id=123
 
@@ -58,6 +71,10 @@ def export_flow(flow, out_root: Path, stats: dict) -> None:
     key_hash = hashlib.sha256(f"{method} {path_and_query}".encode("utf-8")).hexdigest()[:8]
     slug = slugify(path_and_query.split("?", 1)[0])
     base_name = f"{method}_{slug}_{key_hash}"
+
+    if not should_store(resp.status_code, host_dir / f"{base_name}.meta.json"):
+        stats["kept_existing"] += 1
+        return
 
     meta = {
         "host": host,
@@ -91,7 +108,7 @@ def capture_summary(paths: list[Path]) -> dict:
                     continue
                 summary["game_responses"] += 1
                 if (
-                    req.headers.get("Host", req.host) == "game-q74z3cyn.app.gl.ffviiec.com"
+                    request_host(req) == "game-q74z3cyn.app.gl.ffviiec.com"
                     and req.method.upper() == "POST"
                     and req.path.split("?", 1)[0] == "/api/pvt/user/title"
                     and flow.response.status_code == 200
@@ -143,7 +160,7 @@ def main() -> int:
     out_root = Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
 
-    stats = {"exported": 0, "skipped_non_game": 0, "total_flows": 0}
+    stats = {"exported": 0, "skipped_non_game": 0, "kept_existing": 0, "total_flows": 0}
 
     for p in paths:
         print(f"Reading {p} ...")
@@ -159,7 +176,8 @@ def main() -> int:
 
     print(
         f"Done. total_flows={stats['total_flows']} exported={stats['exported']} "
-        f"skipped_non_game={stats['skipped_non_game']} -> {out_root}"
+        f"skipped_non_game={stats['skipped_non_game']} "
+        f"kept_existing={stats['kept_existing']} -> {out_root}"
     )
     return 0
 
