@@ -25,8 +25,19 @@ $caCerPath = Join-Path $certDir "ff7ec-offline-ca.cer"
 
 Write-Host "=== FF7EC Offline Server launcher ===" -ForegroundColor Cyan
 
+# An earlier server (Stop-Ff7ecOffline.ps1 leaves its window open) would answer the
+# readiness check below while the new one fails to bind, so old captures and code
+# would keep being served with no visible error.
+$listenPort = $appsettings.Ff7ec.ListenPort
+if (Get-NetTCPConnection -LocalPort $listenPort -State Listen -ErrorAction SilentlyContinue) {
+    throw "Port $listenPort is already in use. Close the earlier replay server window (or mitmdump), then run this again."
+}
+
 $overrideManager = Join-Path $PSScriptRoot "Set-Ff7ecAssetOverride.ps1"
 $newlyAppliedOverrides = [System.Collections.Generic.List[string]]::new()
+$serverProc = $null
+$hostsSetupStarted = $false
+$offlineActive = $false
 try {
     if (-not $SkipAssetOverrides) {
         $status = @(& $overrideManager Status)
@@ -88,6 +99,7 @@ $logPath = Join-Path $env:TEMP "ff7ec-elevated-setup.log"
 $scriptPath = Join-Path $PSScriptRoot "elevated-setup.ps1"
 $hostArg = ($hostnames -join ",")
 Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+$hostsSetupStarted = $true
 Start-Process powershell.exe -Verb RunAs -ArgumentList @(
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$scriptPath`"",
     "-CaCerPath", "`"$caCerPath`"",
@@ -110,6 +122,7 @@ $missingHosts = @($hostnames | Where-Object { $hostsLines -notcontains "127.0.0.
 if ($missingHosts.Count -gt 0) {
     throw "Hosts redirect verification failed for: $($missingHosts -join ', ')"
 }
+$offlineActive = $true
 
 Write-Host ""
 Write-Host "FF7EC offline mode is active. Server window PID: $($serverProc.Id)" -ForegroundColor Green
@@ -121,11 +134,39 @@ if ($LaunchGame) {
 }
 }
 catch {
-    if ($newlyAppliedOverrides.Count -gt 0) {
-        Write-Warning "Offline startup failed; restoring only the asset overrides applied by this launch."
-        for ($i = $newlyAppliedOverrides.Count - 1; $i -ge 0; $i--) {
-            try { & $overrideManager Restore -AssetName $newlyAppliedOverrides[$i] }
-            catch { Write-Warning "Automatic asset restoration also failed: $_" }
+    # Undo what this launch set up, unless offline mode was already active and only a
+    # later step (launching the game) failed.
+    if (-not $offlineActive) {
+        $hostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
+        if ($hostsSetupStarted -and
+            (Get-Content -LiteralPath $hostsFile -ErrorAction SilentlyContinue) -contains "# FF7EC-Offline-Server") {
+            Write-Warning "Offline startup failed; removing the hosts redirect (one more UAC prompt)."
+            try {
+                $teardownLog = Join-Path $env:TEMP "ff7ec-elevated-teardown.log"
+                Remove-Item -LiteralPath $teardownLog -Force -ErrorAction SilentlyContinue
+                Start-Process powershell.exe -Verb RunAs -ArgumentList @(
+                    "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", "`"$(Join-Path $PSScriptRoot "elevated-teardown.ps1")`"",
+                    "-LogPath", "`"$teardownLog`""
+                ) -Wait
+                if (-not (Test-Path -LiteralPath $teardownLog) -or
+                    (Get-Content -LiteralPath $teardownLog) -notcontains "SUCCESS") {
+                    Write-Warning "Hosts redirect removal failed; run Stop-Ff7ecOffline.ps1."
+                }
+            }
+            catch { Write-Warning "Hosts redirect removal failed; run Stop-Ff7ecOffline.ps1: $_" }
+        }
+        if ($serverProc -and -not $serverProc.HasExited) {
+            Write-Warning "Stopping the replay server started by this launch."
+            # The window's PowerShell hosts dotnet run, which hosts the server: end the tree.
+            & taskkill.exe /PID $serverProc.Id /T /F | Out-Null
+        }
+        if ($newlyAppliedOverrides.Count -gt 0) {
+            Write-Warning "Offline startup failed; restoring only the asset overrides applied by this launch."
+            for ($i = $newlyAppliedOverrides.Count - 1; $i -ge 0; $i--) {
+                try { & $overrideManager Restore -AssetName $newlyAppliedOverrides[$i] }
+                catch { Write-Warning "Automatic asset restoration also failed: $_" }
+            }
         }
     }
     throw
