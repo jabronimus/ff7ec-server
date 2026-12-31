@@ -96,6 +96,14 @@ if ($Action -eq "Apply") { "Applied override: new" }
 '@
 $mock | Set-Content -LiteralPath $manager
 $start = Join-Path $launcher "Start-Ff7ecOffline.ps1"
+$busy = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 38443)
+$busy.Start()
+try {
+    try { & $start | Out-Null; throw "Busy port not detected." }
+    catch { if ($_ -notmatch "Port 38443 is already in use") { throw } }
+}
+finally { $busy.Stop() }
+if (Test-Path -LiteralPath $log) { throw "Busy port check ran after asset overrides changed." }
 try { & $start | Out-Null; throw "Startup failure not surfaced." }
 catch {
     if ($_ -notmatch "simulated server startup failure") { throw }
